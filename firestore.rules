@@ -1,0 +1,116 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isNonEmptyString(value, maxLen) {
+      return value is string && value.size() > 0 && value.size() <= maxLen;
+    }
+
+    function isOptionalString(value, maxLen) {
+      return value == null || (value is string && value.size() <= maxLen);
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.uid == userId
+        && isOptionalString(data.email, 254)
+        && isOptionalString(data.displayName, 80)
+        && isNonEmptyString(data.timeZone, 100)
+        && data.theme in ['light', 'dark', 'system']
+        && data.workStartHour is int && data.workStartHour >= 0 && data.workStartHour <= 23
+        && data.workEndHour is int && data.workEndHour >= 1 && data.workEndHour <= 24
+        && data.workEndHour > data.workStartHour
+        && data.pomodoroFocusMinutes is int && data.pomodoroFocusMinutes >= 5 && data.pomodoroFocusMinutes <= 180
+        && data.pomodoroShortBreakMinutes is int && data.pomodoroShortBreakMinutes >= 1 && data.pomodoroShortBreakMinutes <= 60
+        && data.pomodoroLongBreakMinutes is int && data.pomodoroLongBreakMinutes >= 5 && data.pomodoroLongBreakMinutes <= 90;
+    }
+
+    function isValidEvent(data) {
+      return isNonEmptyString(data.title, 200)
+        && isOptionalString(data.description, 2000)
+        && isNonEmptyString(data.startTime, 40)
+        && isNonEmptyString(data.endTime, 40)
+        && data.allDay is bool
+        && isNonEmptyString(data.color, 32)
+        && data.source in ['manual', 'time_block']
+        && isOptionalString(data.linkedTaskId, 128);
+    }
+
+    function isValidProject(data) {
+      return isNonEmptyString(data.name, 80)
+        && isNonEmptyString(data.color, 32);
+    }
+
+    function isValidTask(data) {
+      return isNonEmptyString(data.title, 200)
+        && isOptionalString(data.description, 2000)
+        && data.priority in ['urgent', 'high', 'medium', 'low']
+        && data.status in ['todo', 'in_progress', 'done']
+        && isOptionalString(data.projectId, 128)
+        && isOptionalString(data.category, 64)
+        && isOptionalString(data.dueDate, 40)
+        && (data.estimatedMinutes == null || (data.estimatedMinutes is int && data.estimatedMinutes >= 5 && data.estimatedMinutes <= 1440))
+        && isOptionalString(data.completedAt, 40);
+    }
+
+    function isValidFocusSession(data) {
+      return data.mode in ['focus', 'short_break', 'long_break']
+        && data.plannedMinutes is int && data.plannedMinutes >= 1 && data.plannedMinutes <= 180
+        && data.actualSeconds is int && data.actualSeconds >= 0 && data.actualSeconds <= 14400
+        && data.completed is bool
+        && isOptionalString(data.taskId, 128)
+        && isNonEmptyString(data.startedAt, 40)
+        && isNonEmptyString(data.endedAt, 40);
+    }
+
+    function isValidPlaylist(data) {
+      return isNonEmptyString(data.name, 100)
+        && data.tracks is list
+        && data.tracks.size() <= 200;
+    }
+
+    // User profile & preferences
+    match /users/{userId} {
+      allow read: if isOwner(userId);
+      allow create, update: if isOwner(userId) && isValidUserProfile(request.resource.data, userId);
+      allow delete: if false;
+
+      match /events/{eventId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidEvent(request.resource.data);
+      }
+
+      match /projects/{projectId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidProject(request.resource.data);
+      }
+
+      match /tasks/{taskId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidTask(request.resource.data);
+      }
+
+      match /focus_sessions/{sessionId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidFocusSession(request.resource.data);
+      }
+
+      match /playlists/{playlistId} {
+        allow read, delete: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidPlaylist(request.resource.data);
+      }
+    }
+
+    // Deny all other paths by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
